@@ -7,6 +7,8 @@
 <title>Aerobic Fitness Lab · Run Comparisons</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="css/running-consistency.css">
+<script type="module" src="js/running-consistency-ui.mjs"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 <script defer type="module" src="js/aerobic-comparison.js"></script>
 <style>
@@ -48,6 +50,7 @@ body{background:#08111f;color:var(--af-text)}
 <main class="main af-content">
 <div class="topline"><div><div class="eyebrow">Forerunner 970 · Experimental analytics</div><h1>Aerobic Fitness Lab</h1></div><a href="index.html">← Dashboard</a></div>
 <p class="af-sub">Compare how you run, not just how fast. Explore Garmin mechanics at matched paces, late-run changes, and cardiovascular responses with source-aware data gaps. The same selected workouts drive all charts below.</p>
+<p class="rc-launch"><a href="#running-consistency">↓ Running Consistency Lab</a></p>
 <div class="af-status" id="status" role="status">Loading Garmin runs…</div>
 <section class="af-grid" aria-label="Run comparison lab">
 <div class="af-card wide"><h2>Run-to-run comparison <span class="af-pill">Live source data</span></h2>
@@ -72,5 +75,14 @@ body{background:#08111f;color:var(--af-text)}
 </div></div>
 </section>
 <p class="af-note" style="margin-top:18px">Research-oriented, not a readiness score or an injury diagnostic. Running-power and wrist-running-dynamics estimates are device-derived. Retired weather-adjusted performance scores and Fitbit training-load proxies are intentionally excluded.</p>
+<section id="running-consistency" class="rc-section" aria-labelledby="rc-title">
+  <header><div class="eyebrow">Within-athlete experiment</div><h2 id="rc-title">Running Consistency Lab</h2>
+    <p class="af-sub">Explore whether a longer break changes your running, and how the next sessions compare. Patterns are observational; watch metrics cannot measure perceived exertion or oxygen cost.</p>
+    <p class="af-note">The date-only MapMyRun archive remains separate in <a href="historical.html">Then vs. Now</a>; those records do not establish comparable heart rate or workout conditions.</p>
+  </header>
+  <button class="rc-button" id="rc-load" type="button">Load consistency analysis</button>
+  <p id="rc-status" class="af-status" role="status"></p>
+  <div id="rc-results" hidden></div>
+</section>
 </main></div>
 </body></html>
