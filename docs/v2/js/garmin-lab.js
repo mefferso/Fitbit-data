@@ -4,6 +4,7 @@
  * with Google/Fitbit values.
  */
 import {detectChartStart} from './garmin-chart-start.js';
+import {cadenceQC} from './sensor-qc.js';
 import {averageTimeline} from './garmin-time-averages.js';
 const $=id=>document.getElementById(id);
 const charts=new Map();
@@ -28,17 +29,22 @@ function xMinutes(time,origin){
   return (Date.parse(time)-Date.parse(origin))/60000;
 }
 function series(points,key,origin,interval=1){
-  return (points||[]).filter((_,i)=>i%interval===0).map(p=>({
-    x:xMinutes(p.time,origin),y:n(p[key])
-  })).filter(p=>Number.isFinite(p.x)&&p.x>=0&&p.y!==null);
+  const out=[];let prev=null;
+  for(const p of points||[]){
+    const x=xMinutes(p.time,origin),y=n(p[key]);
+    if(!Number.isFinite(x)||x<0)continue;
+    if(prev!==null&&x-prev>0.1&&interval===1)out.push({x:(prev+x)/2,y:null});
+    out.push({x,y});prev=x;
+  }
+  return out;
 }
 function chart(name,canvasId,origin,definitions){
   resetChart(name);
   const datasets=definitions.map((d,i)=>{
     const points=series(d.source,d.key,origin,d.every||1);
-    return points.length?{
+    return points.some(p=>p.y!==null)?{
       label:d.label,data:points,parsing:false,pointRadius:0,borderWidth:2,
-      spanGaps:false,tension:.12,borderColor:d.color,yAxisID:d.axis||'left'
+      spanGaps:false,tension:0,borderColor:d.color,yAxisID:d.axis||'left'
     }:null;
   }).filter(Boolean);
   if(!datasets.length){
@@ -196,11 +202,25 @@ async function showRun(run){
   const pp=(details.paceSeries||[]).filter(p=>p.time>=origin);
   const dyn=(details.dynamicsSeries||[]).filter(p=>p.time>=origin);
   renderPrimaryTimeline(details,origin);
-  chart('mechanics','run-mechanics-chart',origin,[
-    {label:'Cadence (spm)',source:dyn,key:'cadenceSpm',color:'#52baf7',every:Math.max(1,Math.floor(dyn.length/700))},
-    {label:'Ground contact (ms)',source:dyn,key:'groundContactMs',axis:'right',color:'#3ed6ae',
-      every:Math.max(1,Math.floor(dyn.length/700))}
-  ]);
+  const qc=cadenceQC(dyn,pp);
+  const canvas=$('run-mechanics-chart');
+  let controls=document.getElementById('cadence-qc-controls');
+  if(!controls){
+    controls=document.createElement('div');controls.id='cadence-qc-controls';
+    controls.innerHTML='<label>Cadence QC <select aria-label="Cadence quality control"><option value="qc">QC corrected</option><option value="raw">Raw</option><option value="both">Both</option></select></label> <span aria-live="polite"></span>';
+    canvas.parentElement.insertAdjacentElement('beforebegin',controls);
+  }
+  const select=controls.querySelector('select');
+  const redraw=()=>{
+    const raw={label:'Raw cadence (spm)',source:dyn,key:'cadenceSpm',color:'#edab60'};
+    const cleaned={label:'QC cadence (spm)',source:qc.rows,key:'cadenceSpm',color:'#52baf7'};
+    chart('mechanics','run-mechanics-chart',origin,[
+      ...(select.value==='raw'?[raw]:select.value==='both'?[raw,cleaned]:[cleaned]),
+      {label:'Ground contact (ms)',source:dyn,key:'groundContactMs',axis:'right',color:'#3ed6ae'}
+    ]);
+    controls.querySelector('span').textContent=' · '+qc.version+' · '+qc.flags.length+' flagged; '+qc.flags.filter(f=>f.status==='interpolated').length+' corrected · raw '+fmt(qc.rawAverage,1)+' / QC '+fmt(qc.qcAverage,1)+' spm (sample means)';
+  };
+  select.onchange=redraw;redraw();
   chart('power','run-power-chart',origin,[
     {label:'Vertical oscillation (cm)',source:dyn,key:'verticalOscillationCm',color:'#ad92ff',
       every:Math.max(1,Math.floor(dyn.length/700))},
