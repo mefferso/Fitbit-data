@@ -4,6 +4,7 @@
  * with Google/Fitbit values.
  */
 import {detectChartStart} from './garmin-chart-start.js';
+import {runningMechanics} from './sensor-qc.js';
 import {averageTimeline} from './garmin-time-averages.js';
 const $=id=>document.getElementById(id);
 const charts=new Map();
@@ -28,17 +29,22 @@ function xMinutes(time,origin){
   return (Date.parse(time)-Date.parse(origin))/60000;
 }
 function series(points,key,origin,interval=1){
-  return (points||[]).filter((_,i)=>i%interval===0).map(p=>({
-    x:xMinutes(p.time,origin),y:n(p[key])
-  })).filter(p=>Number.isFinite(p.x)&&p.x>=0&&p.y!==null);
+  const out=[];let prev=null;
+  for(const p of points||[]){
+    const x=xMinutes(p.time,origin),y=n(p[key]);
+    if(!Number.isFinite(x)||x<0)continue;
+    if(prev!==null&&x-prev>0.1&&interval===1)out.push({x:(prev+x)/2,y:null});
+    out.push({x,y,reason:p.reason,raw:p.raw});prev=x;
+  }
+  return out;
 }
 function chart(name,canvasId,origin,definitions){
   resetChart(name);
   const datasets=definitions.map((d,i)=>{
     const points=series(d.source,d.key,origin,d.every||1);
-    return points.length?{
-      label:d.label,data:points,parsing:false,pointRadius:0,borderWidth:2,
-      spanGaps:false,tension:.12,borderColor:d.color,yAxisID:d.axis||'left'
+    return points.some(p=>p.y!==null)?{
+      label:d.label,data:points,parsing:false,pointRadius:d.flagged?3:0,showLine:!d.flagged,borderWidth:2,
+      spanGaps:false,tension:0,borderColor:d.color,yAxisID:d.axis||'left'
     }:null;
   }).filter(Boolean);
   if(!datasets.length){
@@ -60,7 +66,7 @@ function chart(name,canvasId,origin,definitions){
     interaction:{mode:'nearest',intersect:false,axis:'x'},
     plugins:{legend:{labels:{color:'#b3c5d9',boxWidth:12}},
       tooltip:{backgroundColor:'#0d1725',titleColor:'#fff',bodyColor:'#bdd6e8',
-        callbacks:{title:items=>items.length?items[0].parsed.x.toFixed(1)+' min':''}}},
+        callbacks:{title:items=>items.length?items[0].parsed.x.toFixed(1)+' min':'',afterLabel:item=>item.raw?.reason||''}}},
     scales:{
       x:{type:'linear',ticks:{color:'#859db8'},grid:{color:'#233650'},
         title:{display:true,text:'Minutes since movement began',color:'#849bb3'}},
@@ -196,17 +202,38 @@ async function showRun(run){
   const pp=(details.paceSeries||[]).filter(p=>p.time>=origin);
   const dyn=(details.dynamicsSeries||[]).filter(p=>p.time>=origin);
   renderPrimaryTimeline(details,origin);
-  chart('mechanics','run-mechanics-chart',origin,[
-    {label:'Cadence (spm)',source:dyn,key:'cadenceSpm',color:'#52baf7',every:Math.max(1,Math.floor(dyn.length/700))},
-    {label:'Ground contact (ms)',source:dyn,key:'groundContactMs',axis:'right',color:'#3ed6ae',
-      every:Math.max(1,Math.floor(dyn.length/700))}
-  ]);
-  chart('power','run-power-chart',origin,[
-    {label:'Vertical oscillation (cm)',source:dyn,key:'verticalOscillationCm',color:'#ad92ff',
-      every:Math.max(1,Math.floor(dyn.length/700))},
-    {label:'Running power (W)',source:dyn,key:'powerWatts',axis:'right',color:'#edab60',
-      every:Math.max(1,Math.floor(dyn.length/700))}
-  ]);
+  const qc=runningMechanics(dyn,pp);
+  const canvas=$('run-mechanics-chart');
+  let controls=document.getElementById('cadence-qc-controls');
+  if(!controls){
+    controls=document.createElement('div');controls.id='cadence-qc-controls';
+    controls.innerHTML='<label>Mechanics view <select aria-label="Running mechanics view"><option value="running">Running only</option><option value="raw">Raw</option><option value="qc">Sensor QC only</option><option value="both">Both</option></select></label> <label><input type="checkbox"> Show excluded samples</label> <span aria-live="polite"></span>';
+    canvas.parentElement.insertAdjacentElement('beforebegin',controls);
+  }
+  const select=controls.querySelector('select'),toggle=controls.querySelector('input');
+  const redraw=()=>{
+    const mode=select.value;
+    const source=mode==='raw'?dyn:mode==='qc'?qc.rows:qc.runningRows;
+    const prefix=mode==='raw'?'Raw ':mode==='qc'?'QC ':'Running ';
+    const flagged=qc.transitions.map(f=>({...f.raw,reason:f.reason}));
+    const make=(key,label,color,axis='left')=>[
+      {label:prefix+label,source,key,color,axis},
+      ...(mode==='both'?[{label:'Raw '+label,source:dyn,key,color:'#859db8',axis}]:[]),
+      ...(toggle.checked?[{label:'Excluded '+label,source:flagged,key,color:'#e9a23b',axis,flagged:true}]:[])
+    ];
+    chart('mechanics','run-mechanics-chart',origin,[
+      ...make('cadenceSpm','cadence (spm)','#52baf7'),
+      ...make('groundContactMs','ground contact (ms)','#3ed6ae','right')
+    ]);
+    chart('power','run-power-chart',origin,[
+      ...make('verticalOscillationCm','vertical oscillation (cm)','#ad92ff'),
+      ...make('powerWatts','running power (W)','#edab60','right')
+    ]);
+    const values=qc.runningRows.map(p=>p.cadenceSpm).filter(v=>n(v)!==null);
+    const average=values.length?values.reduce((a,b)=>a+b,0)/values.length:null;
+    controls.querySelector('span').textContent=' · '+qc.excludedCount+' transition samples excluded in Running only · raw '+fmt(qc.rawAverage,1)+' / running '+fmt(average,1)+' spm (sample means). Both mechanics charts share this setting.';
+  };
+  select.onchange=redraw;toggle.onchange=redraw;redraw();
   const heights=(details.dynamicsSeries||[]).map(p=>p.elevationFt).filter(v=>n(v)!==null);
   let elevationNote=document.getElementById('garmin-elevation-note');
   if(!elevationNote){elevationNote=document.createElement('div');elevationNote.id='garmin-elevation-note';$('run-context').insertAdjacentElement('afterend',elevationNote);}
