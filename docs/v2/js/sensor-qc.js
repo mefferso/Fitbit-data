@@ -1,4 +1,4 @@
-// QC v1: conservative cadence-only correction, immutable source.
+// QC v2: conservative cadence-only correction, immutable source.
 export const QC_VERSION='cadence-v2';
 const valid=v=>typeof v==='number'&&Number.isFinite(v);
 const median=a=>{const s=[...a].sort((a,b)=>a-b),m=Math.floor(s.length/2);return s.length?(s[m]+s[Math.floor((s.length-1)/2)])/2:null;};
@@ -30,9 +30,9 @@ export function cadenceQC(dynamics=[],pace=[]){
   const continuous=valid(ref)&&valid(end)&&ref>=4&&Math.abs(end-ref)<=ref*.2&&Array.from({length:j-i+1},(_,k)=>speeds.get(times[i+k])).every(v=>valid(v)&&Math.abs(v-ref)<=ref*.2);
   const corroborated=rows.slice(i,j+1).every(p=>valid(p.groundContactMs)&&p.groundContactMs>0&&valid(p.powerWatts)&&p.powerWatts>0);
   const short=valid(a)&&valid(b)&&a>=140&&b>=140&&Math.abs(a-b)<=10&&t1-t0<=6000&&times[i]-t0<=1500&&t1-times[j]<=1500;
+  const dropout=short&&continuous&&rows.slice(i,j+1).every(p=>p.cadenceSpm===0&&p.powerWatts===0&&!valid(p.groundContactMs)&&!valid(p.strideLengthM));
+  const corrected=short&&continuous&&corroborated;
   for(let k=i;k<=j;k++){
-   const dropout=short&&continuous&&rows.slice(i,j+1).every(p=>p.cadenceSpm===0&&p.powerWatts===0&&!valid(p.groundContactMs)&&!valid(p.strideLengthM));
-   const corrected=short&&continuous&&corroborated;
    const raw=rows[k].cadenceSpm;
    const value=corrected?Math.round((a+(b-a)*(times[k]-t0)/(t1-t0))*10)/10:dropout?null:raw;
    rows[k].cadenceSpm=value;
