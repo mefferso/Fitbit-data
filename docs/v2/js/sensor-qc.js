@@ -1,5 +1,5 @@
 // QC v1: conservative cadence-only correction, immutable source.
-export const QC_VERSION='cadence-v1';
+export const QC_VERSION='cadence-v2';
 const valid=v=>typeof v==='number'&&Number.isFinite(v);
 const median=a=>{const s=[...a].sort((a,b)=>a-b),m=Math.floor(s.length/2);return s.length?(s[m]+s[Math.floor((s.length-1)/2)])/2:null;};
 export function cadenceQC(dynamics=[],pace=[]){
@@ -14,6 +14,13 @@ export function cadenceQC(dynamics=[],pace=[]){
   return m>=140&&Math.abs(p.cadenceSpm-m)>Math.max(15,3.5*1.4826*mad);
  });
  const flags=[];
+ // A recording gap is not a cadence error; identify resume samples without inventing data.
+ for(let i=1;i<rows.length;i++)if(times[i]-times[i-1]>6000){
+  for(let k=i;k<rows.length&&times[k]-times[i]<5000;k++)if(valid(rows[k].cadenceSpm)&&rows[k].cadenceSpm<140){
+   flags.push({time:rows[k].time,raw:rows[k].cadenceSpm,value:rows[k].cadenceSpm,status:'resume-preserved',reason:'low cadence after recording gap; possible genuine restart'});
+   candidates[k]=false;
+  }
+ }
  for(let i=0;i<rows.length;){
   if(!candidates[i]){i++;continue;}
   let j=i;while(candidates[j+1]&&times[j+1]-times[j]<=1500)j++;
@@ -24,11 +31,12 @@ export function cadenceQC(dynamics=[],pace=[]){
   const corroborated=rows.slice(i,j+1).every(p=>valid(p.groundContactMs)&&p.groundContactMs>0&&valid(p.powerWatts)&&p.powerWatts>0);
   const short=valid(a)&&valid(b)&&a>=140&&b>=140&&Math.abs(a-b)<=10&&t1-t0<=6000&&times[i]-t0<=1500&&t1-times[j]<=1500;
   for(let k=i;k<=j;k++){
+   const dropout=short&&continuous&&rows.slice(i,j+1).every(p=>p.cadenceSpm===0&&p.powerWatts===0&&!valid(p.groundContactMs)&&!valid(p.strideLengthM));
    const corrected=short&&continuous&&corroborated;
    const raw=rows[k].cadenceSpm;
-   const value=corrected?Math.round((a+(b-a)*(times[k]-t0)/(t1-t0))*10)/10:raw;
+   const value=corrected?Math.round((a+(b-a)*(times[k]-t0)/(t1-t0))*10)/10:dropout?null:raw;
    rows[k].cadenceSpm=value;
-   flags.push({time:rows[k].time,raw,value,status:corrected?'interpolated':'suspect-preserved',reason:corrected?'short local outlier; steady speed and running dynamics present':'local outlier; insufficient evidence to distinguish movement transition'});
+   flags.push({time:rows[k].time,raw,value,status:corrected?'interpolated':dropout?'excluded':'suspect-preserved',reason:corrected?'short local outlier; steady speed and running dynamics present':dropout?'zero cadence and power despite continuing GPS movement; ambiguous dropout or brief coast': 'local outlier; insufficient evidence to distinguish movement transition'});
   }
   i=j+1;
  }
