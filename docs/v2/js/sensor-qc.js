@@ -43,3 +43,38 @@ export function cadenceQC(dynamics=[],pace=[]){
  const average=a=>{const v=a.map(p=>p.cadenceSpm).filter(valid);return v.length?v.reduce((s,x)=>s+x,0)/v.length:null;};
  return {version:QC_VERSION,rows,flags,rawAverage:average(dynamics),qcAverage:average(rows),validSamples:rows.filter(p=>valid(p.cadenceSpm)).length};
 }
+
+export const MECHANICS_KEYS=['cadenceSpm','groundContactMs','verticalOscillationCm','powerWatts','strideLengthM','verticalRatioPct','groundContactBalancePct'];
+// Display selection only: never change official totals or infer missing measurements.
+export function runningMechanics(dynamics=[],pace=[]){
+ const qc=cadenceQC(dynamics,pace),times=dynamics.map(p=>Date.parse(p.time));
+ const speed=new Map(pace.filter(p=>valid(p.paceSecondsPerMile)&&p.paceSecondsPerMile>0).map(p=>[Date.parse(p.time),3600/p.paceSecondsPerMile]));
+ const reasons=new Map();
+ const mark=(i,reason)=>{if(i>=0&&i<times.length&&!reasons.has(i))reasons.set(i,reason);};
+ for(let i=1;i<times.length;i++)if(times[i]-times[i-1]>6000){
+   for(let k=i-1;k>=0&&times[i-1]-times[k]<3e3;k--)mark(k,'pre-gap transition');
+   // Resume window ends after 3 consecutive running-like samples, max 12 seconds.
+   let stable=0;
+   for(let k=i;k<times.length&&times[k]-times[i]<12000;k++){
+     const p=dynamics[k];
+     if(valid(p.cadenceSpm)&&p.cadenceSpm>=140&&valid(p.groundContactMs)&&p.groundContactMs>0)stable++;else stable=0;
+     if(stable>=3)break;
+     mark(k,'post-gap transition');
+   }
+ }
+ for(let i=0;i<times.length;i++){
+   const p=dynamics[i],v=speed.get(times[i]);
+   if(valid(p.cadenceSpm)&&p.cadenceSpm<140&&!valid(p.groundContactMs)&&((valid(v)&&v<4.5)||p.cadenceSpm===0)){
+     mark(i,'walking or uncertain movement');
+     // Include adjacent braking/acceleration only when contiguous.
+     for(let k=i-3;k<=i+3;k++)if(Math.abs(times[k]-times[i])<=3000)mark(k,'walking transition');
+   }
+ }
+ const flagsByTime=new Map(qc.flags.map(f=>[f.time,f]));
+ const rows=qc.rows.map((p,i)=>{
+   const reason=reasons.get(i)||(flagsByTime.get(p.time)?.status==='excluded'?'uncertain sensor dropout':null);
+   if(!reason)return p;
+   const out={...p};for(const key of MECHANICS_KEYS)out[key]=null;return out;
+ });
+ return {...qc,runningRows:rows,excludedCount:reasons.size,transitions:[...reasons].map(([i,reason])=>({time:dynamics[i].time,reason,raw:dynamics[i]}))};
+}
