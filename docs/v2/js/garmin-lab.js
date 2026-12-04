@@ -34,7 +34,7 @@ function series(points,key,origin,interval=1){
     const x=xMinutes(p.time,origin),y=n(p[key]);
     if(!Number.isFinite(x)||x<0)continue;
     if(prev!==null&&x-prev>0.1&&interval===1)out.push({x:(prev+x)/2,y:null});
-    out.push({x,y});prev=x;
+    out.push({x,y,reason:p.reason,raw:p.raw});prev=x;
   }
   return out;
 }
@@ -43,7 +43,7 @@ function chart(name,canvasId,origin,definitions){
   const datasets=definitions.map((d,i)=>{
     const points=series(d.source,d.key,origin,d.every||1);
     return points.some(p=>p.y!==null)?{
-      label:d.label,data:points,parsing:false,pointRadius:0,borderWidth:2,
+      label:d.label,data:points,parsing:false,pointRadius:d.flagged?3:0,showLine:!d.flagged,borderWidth:2,
       spanGaps:false,tension:0,borderColor:d.color,yAxisID:d.axis||'left'
     }:null;
   }).filter(Boolean);
@@ -66,7 +66,7 @@ function chart(name,canvasId,origin,definitions){
     interaction:{mode:'nearest',intersect:false,axis:'x'},
     plugins:{legend:{labels:{color:'#b3c5d9',boxWidth:12}},
       tooltip:{backgroundColor:'#0d1725',titleColor:'#fff',bodyColor:'#bdd6e8',
-        callbacks:{title:items=>items.length?items[0].parsed.x.toFixed(1)+' min':''}}},
+        callbacks:{title:items=>items.length?items[0].parsed.x.toFixed(1)+' min':'',afterLabel:item=>item.raw?.reason||''}}},
     scales:{
       x:{type:'linear',ticks:{color:'#859db8'},grid:{color:'#233650'},
         title:{display:true,text:'Minutes since movement began',color:'#849bb3'}},
@@ -207,20 +207,22 @@ async function showRun(run){
   let controls=document.getElementById('cadence-qc-controls');
   if(!controls){
     controls=document.createElement('div');controls.id='cadence-qc-controls';
-    controls.innerHTML='<label>Cadence QC <select aria-label="Cadence quality control"><option value="qc">QC corrected</option><option value="raw">Raw</option><option value="both">Both</option></select></label> <span aria-live="polite"></span>';
+    controls.innerHTML='<label>Cadence QC <select aria-label="Cadence quality control"><option value="qc">QC corrected</option><option value="raw">Raw</option><option value="both">Both</option></select></label> <label><input type="checkbox" checked> Flag observations</label> <span aria-live="polite"></span>';
     canvas.parentElement.insertAdjacentElement('beforebegin',controls);
   }
   const select=controls.querySelector('select');
+  const toggle=controls.querySelector('input');
   const redraw=()=>{
     const raw={label:'Raw cadence (spm)',source:dyn,key:'cadenceSpm',color:'#edab60'};
     const cleaned={label:'QC cadence (spm)',source:qc.rows,key:'cadenceSpm',color:'#52baf7'};
     chart('mechanics','run-mechanics-chart',origin,[
       ...(select.value==='raw'?[raw]:select.value==='both'?[raw,cleaned]:[cleaned]),
+      ...(toggle.checked?[{label:'Flagged cadence (raw)',source:qc.flags.map(f=>({...f,cadenceSpm:f.raw})),key:'cadenceSpm',color:'#e9a23b',flagged:true}]:[]),
       {label:'Ground contact (ms)',source:dyn,key:'groundContactMs',axis:'right',color:'#3ed6ae'}
     ]);
-    controls.querySelector('span').textContent=' · '+qc.version+' · '+qc.flags.length+' flagged; '+qc.flags.filter(f=>f.status==='interpolated').length+' corrected · raw '+fmt(qc.rawAverage,1)+' / QC '+fmt(qc.qcAverage,1)+' spm (sample means)';
+    controls.querySelector('span').textContent=' · '+qc.version+' · '+qc.flags.length+' flagged; '+qc.flags.filter(f=>f.status==='interpolated').length+' interpolated; '+qc.flags.filter(f=>f.status==='excluded').length+' excluded · raw '+fmt(qc.rawAverage,1)+' / QC '+fmt(qc.qcAverage,1)+' spm (sample means)';
   };
-  select.onchange=redraw;redraw();
+  select.onchange=redraw;toggle.onchange=redraw;redraw();
   chart('power','run-power-chart',origin,[
     {label:'Vertical oscillation (cm)',source:dyn,key:'verticalOscillationCm',color:'#ad92ff',
       every:Math.max(1,Math.floor(dyn.length/700))},
