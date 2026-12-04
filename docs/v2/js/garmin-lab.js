@@ -4,7 +4,7 @@
  * with Google/Fitbit values.
  */
 import {detectChartStart} from './garmin-chart-start.js';
-import {cadenceQC} from './sensor-qc.js';
+import {runningMechanics} from './sensor-qc.js';
 import {averageTimeline} from './garmin-time-averages.js';
 const $=id=>document.getElementById(id);
 const charts=new Map();
@@ -202,33 +202,38 @@ async function showRun(run){
   const pp=(details.paceSeries||[]).filter(p=>p.time>=origin);
   const dyn=(details.dynamicsSeries||[]).filter(p=>p.time>=origin);
   renderPrimaryTimeline(details,origin);
-  const qc=cadenceQC(dyn,pp);
+  const qc=runningMechanics(dyn,pp);
   const canvas=$('run-mechanics-chart');
   let controls=document.getElementById('cadence-qc-controls');
   if(!controls){
     controls=document.createElement('div');controls.id='cadence-qc-controls';
-    controls.innerHTML='<label>Cadence QC <select aria-label="Cadence quality control"><option value="qc">QC corrected</option><option value="raw">Raw</option><option value="both">Both</option></select></label> <label><input type="checkbox" checked> Flag observations</label> <span aria-live="polite"></span>';
+    controls.innerHTML='<label>Mechanics view <select aria-label="Running mechanics view"><option value="running">Running only</option><option value="raw">Raw</option><option value="qc">Sensor QC only</option><option value="both">Both</option></select></label> <label><input type="checkbox"> Show excluded samples</label> <span aria-live="polite"></span>';
     canvas.parentElement.insertAdjacentElement('beforebegin',controls);
   }
-  const select=controls.querySelector('select');
-  const toggle=controls.querySelector('input');
+  const select=controls.querySelector('select'),toggle=controls.querySelector('input');
   const redraw=()=>{
-    const raw={label:'Raw cadence (spm)',source:dyn,key:'cadenceSpm',color:'#edab60'};
-    const cleaned={label:'QC cadence (spm)',source:qc.rows,key:'cadenceSpm',color:'#52baf7'};
+    const mode=select.value;
+    const source=mode==='raw'?dyn:mode==='qc'?qc.rows:qc.runningRows;
+    const prefix=mode==='raw'?'Raw ':mode==='qc'?'QC ':'Running ';
+    const flagged=qc.transitions.map(f=>({...f.raw,reason:f.reason}));
+    const make=(key,label,color,axis='left')=>[
+      {label:prefix+label,source,key,color,axis},
+      ...(mode==='both'?[{label:'Raw '+label,source:dyn,key,color:'#859db8',axis}]:[]),
+      ...(toggle.checked?[{label:'Excluded '+label,source:flagged,key,color:'#e9a23b',axis,flagged:true}]:[])
+    ];
     chart('mechanics','run-mechanics-chart',origin,[
-      ...(select.value==='raw'?[raw]:select.value==='both'?[raw,cleaned]:[cleaned]),
-      ...(toggle.checked?[{label:'Flagged cadence (raw)',source:qc.flags.map(f=>({...f,cadenceSpm:f.raw})),key:'cadenceSpm',color:'#e9a23b',flagged:true}]:[]),
-      {label:'Ground contact (ms)',source:dyn,key:'groundContactMs',axis:'right',color:'#3ed6ae'}
+      ...make('cadenceSpm','cadence (spm)','#52baf7'),
+      ...make('groundContactMs','ground contact (ms)','#3ed6ae','right')
     ]);
-    controls.querySelector('span').textContent=' · '+qc.version+' · '+qc.flags.length+' flagged; '+qc.flags.filter(f=>f.status==='interpolated').length+' interpolated; '+qc.flags.filter(f=>f.status==='excluded').length+' excluded · raw '+fmt(qc.rawAverage,1)+' / QC '+fmt(qc.qcAverage,1)+' spm (sample means)';
+    chart('power','run-power-chart',origin,[
+      ...make('verticalOscillationCm','vertical oscillation (cm)','#ad92ff'),
+      ...make('powerWatts','running power (W)','#edab60','right')
+    ]);
+    const values=qc.runningRows.map(p=>p.cadenceSpm).filter(v=>n(v)!==null);
+    const average=values.length?values.reduce((a,b)=>a+b,0)/values.length:null;
+    controls.querySelector('span').textContent=' · '+qc.excludedCount+' transition samples excluded in Running only · raw '+fmt(qc.rawAverage,1)+' / running '+fmt(average,1)+' spm (sample means). Both mechanics charts share this setting.';
   };
   select.onchange=redraw;toggle.onchange=redraw;redraw();
-  chart('power','run-power-chart',origin,[
-    {label:'Vertical oscillation (cm)',source:dyn,key:'verticalOscillationCm',color:'#ad92ff',
-      every:Math.max(1,Math.floor(dyn.length/700))},
-    {label:'Running power (W)',source:dyn,key:'powerWatts',axis:'right',color:'#edab60',
-      every:Math.max(1,Math.floor(dyn.length/700))}
-  ]);
   const heights=(details.dynamicsSeries||[]).map(p=>p.elevationFt).filter(v=>n(v)!==null);
   let elevationNote=document.getElementById('garmin-elevation-note');
   if(!elevationNote){elevationNote=document.createElement('div');elevationNote.id='garmin-elevation-note';$('run-context').insertAdjacentElement('afterend',elevationNote);}
