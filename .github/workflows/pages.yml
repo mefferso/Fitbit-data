@@ -1,6 +1,9 @@
 name: Publish Garmin-first Performance Lab
 
 on:
+  schedule:
+    # 12:23 UTC = 6:23 AM CST / 7:23 AM CDT.
+    - cron: '23 12 * * *'
   workflow_dispatch:
     inputs:
       wellness_days:
@@ -52,7 +55,7 @@ jobs:
         env:
           GARMIN_PERSONAL_API_KEY: ${{ secrets.GARMIN_PERSONAL_API_KEY }}
           GARMIN_PUBLISH_HEALTH_SNAPSHOTS: ${{ vars.GARMIN_PUBLISH_HEALTH_SNAPSHOTS }}
-          WELLNESS_DAYS: ${{ inputs.wellness_days }}
+          WELLNESS_DAYS: ${{ inputs.wellness_days || '3' }}
         run: python scripts/sync-garmin.py --since 2026-11-16 --wellness-days "$WELLNESS_DAYS"
 
       - name: Publish Garmin data independently of Google Health
