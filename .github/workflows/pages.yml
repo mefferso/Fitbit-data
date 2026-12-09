@@ -1,16 +1,13 @@
 name: Publish Garmin-first Performance Lab
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "docs/index.html"
-      - "docs/v2/**"
-      - "scripts/**"
-      - ".github/workflows/pages.yml"
   workflow_dispatch:
-  schedule:
-    - cron: "17 */2 * * *"
+    inputs:
+      wellness_days:
+        description: 'Days of wellness data to refresh (1–90; increase after a long gap)'
+        required: true
+        default: '7'
+        type: string
 
 permissions:
   contents: write
@@ -27,7 +24,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -41,7 +38,7 @@ jobs:
 
       - name: Syntax validation
         run: |
-          python -m py_compile scripts/stage-garmin-runs.py scripts/sync-garmin.py scripts/garmin_hrv.py scripts/garmin_hrv_fit.py scripts/collect-daytime-hrv.py
+          python -m py_compile scripts/garmin_retry.py scripts/stage-garmin-runs.py scripts/sync-garmin.py scripts/garmin_hrv.py scripts/garmin_hrv_fit.py scripts/collect-daytime-hrv.py
           node --check scripts/publish-garmin.mjs
           node --check docs/v2/js/daytime-hrv.mjs
           node --input-type=module --check < docs/v2/js/experiments.js
@@ -55,7 +52,8 @@ jobs:
         env:
           GARMIN_PERSONAL_API_KEY: ${{ secrets.GARMIN_PERSONAL_API_KEY }}
           GARMIN_PUBLISH_HEALTH_SNAPSHOTS: ${{ vars.GARMIN_PUBLISH_HEALTH_SNAPSHOTS }}
-        run: python scripts/sync-garmin.py --since 2026-11-16 --wellness-days 3
+          WELLNESS_DAYS: ${{ inputs.wellness_days }}
+        run: python scripts/sync-garmin.py --since 2026-11-16 --wellness-days "$WELLNESS_DAYS"
 
       - name: Publish Garmin data independently of Google Health
         env:

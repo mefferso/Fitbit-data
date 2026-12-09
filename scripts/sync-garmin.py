@@ -17,6 +17,7 @@ from pathlib import Path
 import sys
 from zoneinfo import ZoneInfo
 
+from garmin_retry import call, diagnostic, http_status
 from garmin_hrv_fit import print_capabilities
 from garmin_snapshots import read_snapshots
 from garmin_personal_api import GarminPersonalApiClient, PersonalApiAuthenticator
@@ -75,11 +76,12 @@ def run(args):
     today = datetime.now(CHICAGO).date()
     wellness = {}
     with PersonalApiAuthenticator() as authenticator:
-        token = authenticator.obtain_token(key)
+        token = call("obtain_token", authenticator.obtain_token, key, attempts=2, token=True)
+        print("Garmin authentication: OK.", flush=True)
         with GarminPersonalApiClient(token.access_token) as client:
             # Pagination is independent of any existing Google or Fitbit records.
             for page in range(args.max_pages):
-                activities = client.search_activities(
+                activities = call("search_activities", client.search_activities,
                     start=page * args.page_size,
                     limit=args.page_size,
                     start_date=args.since,
@@ -102,21 +104,26 @@ def run(args):
                         continue
                     try:
                         parsed = stage.parse_fit(
-                            client.download_activity(activity_id), activity_id
+                            call("download_activity", client.download_activity, activity_id), activity_id
                         )
                         # Detail carries fields that may be absent in list responses.
                         # Never publish unrestricted account/activity responses.
                         try:
-                            activity_detail = client.get_activity(activity_id)
-                        except Exception:
+                            activity_detail = call("get_activity", client.get_activity, activity_id, attempts=2)
+                        except Exception as error:
+                            if activity_id in already:
+                                # Avoid replacing existing native metrics with incomplete refreshes.
+                                raise
                             activity_detail = {}
                         native = native_metrics.extract_native(activity, activity_detail)
                         parsed["garminNative"] = native
                         if parsed["date"] >= args.since:
                             imported.append(parsed)
-                    except Exception:
-                        # Never disclose raw Garmin response, activity contents, or token.
-                        failures += 1
+                    except Exception as error:
+                        print(f"Garmin FIT refresh/import: {diagnostic(error)}; "
+                              f"existing={activity_id in already}", file=sys.stderr)
+                        if activity_id not in already:
+                            failures += 1
                 if len(activities) < args.page_size:
                     break
             else:
@@ -140,19 +147,20 @@ def run(args):
                 day_results = {}
                 for name, getter in daily_methods.items():
                     try:
-                        result = getter(day)
+                        result = call(f"wellness.{name} ({day})", getter, day, attempts=2)
                         if result is not None:
                             day_results[name] = clean(result)
                     except Exception as error:
                         # Endpoint unsupported/empty should not block running import.
                         day_results.setdefault("_unavailable", []).append(
-                            {"dataset": name, "errorType": type(error).__name__}
+                            {"dataset": name, "errorType": type(error).__name__,
+                             "httpStatus": http_status(error)}
                         )
                 wellness[day] = day_results
 
             hrv_status = print_capabilities(client, args.since)
             try:
-                snapshots = read_snapshots(client, today)
+                snapshots = call("read_snapshots", read_snapshots, client, today, attempts=2)
                 snapshot_status = "available" if snapshots else "awaiting-recording"
             except Exception as error:
                 snapshots = []
@@ -200,7 +208,7 @@ def main():
     try:
         run(args)
     except Exception as error:
-        print(f"Garmin sync stopped ({type(error).__name__}); no public files changed.", file=sys.stderr)
+        print(f"Garmin sync stopped ({diagnostic(error)}); no public files changed.", file=sys.stderr)
         sys.exit(1)
 
 

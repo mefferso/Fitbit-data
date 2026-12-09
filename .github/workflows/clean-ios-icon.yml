@@ -1,10 +1,6 @@
 name: Clean iPhone Home Screen icon
 
 on:
-  push:
-    paths:
-      - '.github/workflows/clean-ios-icon.yml'
-      - 'scripts/clean_ios_icon.py'
   workflow_dispatch:
 
 permissions:

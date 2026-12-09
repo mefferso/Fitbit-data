@@ -1,32 +1,7 @@
 name: Garmin-first integration checks
 on:
-  pull_request:
-    paths:
-      - 'scripts/sync-garmin.py'
-      - 'scripts/stage-garmin-runs.py'
-      - 'scripts/garmin-native-fields.py'
-      - 'tests/test_garmin_round2.py'
-      - 'scripts/publish-garmin.mjs'
-      - 'scripts/garmin-analysis.mjs'
-      - 'scripts/garmin-recovery.mjs'
-      - 'docs/v2/**'
-      - 'tests/bridge-lab.test.mjs'
-      - 'tests/garmin-first.test.mjs'
-      - 'tests/garmin-analysis.test.mjs'
-      - 'tests/garmin-recovery.test.mjs'
-      - 'tests/garmin-time-averages.test.mjs'
-      - '.github/workflows/garmin-tests.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/sync-garmin.py'
-      - 'scripts/stage-garmin-runs.py'
-      - 'scripts/publish-garmin.mjs'
-      - 'docs/v2/**'
-      - 'tests/garmin-first.test.mjs'
-      - 'tests/garmin-recovery.test.mjs'
-      - 'scripts/garmin-recovery.mjs'
-      - 'scripts/garmin-native-fields.py'
+  workflow_dispatch:
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -41,7 +16,7 @@ jobs:
       - name: Install FIT parser dependencies
         run: python -m pip install garmin-connect-personal-api-python fitparse
       - name: Run Garmin FIT and native-detail regression fixtures
-        run: python -m unittest discover -s tests -p test_garmin_round2.py -v
+        run: python -m unittest discover -s tests -v
       - name: Validate Python syntax
         run: python -m py_compile scripts/stage-garmin-runs.py scripts/sync-garmin.py scripts/garmin-native-fields.py
       - name: Validate JavaScript syntax

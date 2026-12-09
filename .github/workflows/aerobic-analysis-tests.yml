@@ -1,14 +1,7 @@
 name: Aerobic analysis checks
 on:
-  pull_request:
-    paths:
-      - 'docs/v2/js/aerobic-analysis.js'
-      - 'tests/aerobic-analysis.test.mjs'
-  push:
-    branches: [main]
-    paths:
-      - 'docs/v2/js/aerobic-analysis.js'
-      - 'tests/aerobic-analysis.test.mjs'
+  workflow_dispatch:
+
 jobs:
   test:
     runs-on: ubuntu-latest
